@@ -1,0 +1,61 @@
+name: Import files
+
+# Publishes a release here from a release of the source repository, or from a list of
+# file links. Releases are made by this workflow so they carry no personal account.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag"
+        required: true
+        type: string
+      title:
+        description: "Release title"
+        required: true
+        type: string
+      source:
+        description: "Repository whose release of the same tag to copy (empty: use urls)"
+        type: string
+        default: ""
+      urls:
+        description: "Space-separated file links, when source is empty"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch the files
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          SOURCE: ${{ inputs.source }}
+          URLS: ${{ inputs.urls }}
+        run: |
+          set -euo pipefail
+          mkdir files
+          if [ -n "$SOURCE" ]; then
+              gh release download "$TAG" --repo "$SOURCE" --dir files
+          else
+              for url in $URLS; do
+                  curl -fsSL --retry 5 -o "files/$(basename "$url")" "$url"
+              done
+          fi
+          ls -la files
+          sha256sum files/*
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+                  --notes "Systematic Transcribe download files."
+          gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber
